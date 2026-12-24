@@ -10,6 +10,7 @@ import java.io.File;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -19,6 +20,7 @@ import java.util.Set;
 /** 所有設定都只存在手機裡。鬧鐘資料放在開機未解鎖也讀得到的區域；Notion 金鑰則要解鎖後才讀得到。 */
 final class Store {
     static final int MATH = 0, SHAKE = 1;
+    static final String CALENDAR = "cal:";
 
     final SharedPreferences p;
     private final Context app;
@@ -31,11 +33,11 @@ final class Store {
     static final class Task {
         String id = "", text = "", time = "";
         boolean on = true, done;
-        boolean fromNotion() { return !id.isEmpty(); }
+        boolean fromCalendar() { return id.startsWith(CALENDAR); }
+        String source() { return id.isEmpty() ? "" : fromCalendar() ? "日曆" : "Notion"; }
     }
 
     static final class Plan {
-        boolean confirmed;
         List<Task> tasks = new ArrayList<>();
 
         List<Script.Task> active() {
@@ -44,18 +46,29 @@ final class Store {
             return out;
         }
 
-        /** 用 Notion 的最新內容更新清單，保留使用者的勾選和手動加入的項目。 */
-        void merge(List<Notion.Item> items) {
-            List<Task> next = new ArrayList<>();
+        /** 用最新內容更新某一個來源的事項；移除過的不會再跑回來，做完的也會留著。 */
+        void merge(List<Notion.Item> items, boolean calendar) {
+            List<Task> next = new ArrayList<>(), rest = new ArrayList<>();
+            for (Task old : tasks) if (old.id.isEmpty() || old.fromCalendar() != calendar) rest.add(old);
             for (Notion.Item i : items) {
                 Task t = new Task();
-                t.id = i.id; t.text = i.text; t.time = i.time; t.on = i.dated;
+                t.id = i.id; t.text = i.text; t.time = i.time;
                 for (Task old : tasks) if (old.id.equals(i.id)) { t.on = old.on; t.done = old.done; }
                 next.add(t);
             }
-            for (Task old : tasks) if (!old.fromNotion()) next.add(old);
+            for (Task old : tasks) {
+                if (old.id.isEmpty() || old.fromCalendar() != calendar || !old.done) continue;
+                boolean seen = false;
+                for (Task t : next) if (t.id.equals(old.id)) seen = true;
+                if (!seen) next.add(old);
+            }
+            next.addAll(rest);
+            // 有時間的照時間排，其他維持原本順序
+            Collections.sort(next, (x, y) -> key(x).compareTo(key(y)));
             tasks = next;
         }
+
+        private static String key(Task t) { return t.time.isEmpty() ? "~" : t.time; }
     }
 
     List<Schedule.Alarm> alarms() {
@@ -87,7 +100,6 @@ final class Store {
         Plan plan = new Plan();
         try {
             JSONObject o = new JSONObject(p.getString("plan_" + day, "{}"));
-            plan.confirmed = o.optBoolean("ok");
             JSONArray a = o.optJSONArray("tasks");
             for (int i = 0; a != null && i < a.length(); i++) {
                 JSONObject j = a.getJSONObject(i);
@@ -106,7 +118,7 @@ final class Store {
         try {
             for (Task t : plan.tasks)
                 a.put(new JSONObject().put("id", t.id).put("text", t.text).put("time", t.time).put("on", t.on).put("done", t.done));
-            e.putString("plan_" + day, new JSONObject().put("ok", plan.confirmed).put("tasks", a).toString());
+            e.putString("plan_" + day, new JSONObject().put("tasks", a).toString());
         } catch (JSONException x) { throw new IllegalStateException(x); }
         String oldest = "plan_" + day.minusDays(14);
         Set<String> keys = new HashSet<>(p.getAll().keySet());
@@ -116,6 +128,8 @@ final class Store {
 
     int city() { return Math.max(0, Math.min(Weather.CITIES.length - 1, p.getInt("city", 13))); }
     int musicSeconds() { return p.getInt("musicSec", 20); }
+    String voice() { return p.getString("voice", ""); }
+    int speed() { return p.getInt("speed", 100); }
     int volume() { return p.getInt("volume", 80); }
     int challenge() { return p.getInt("challenge", MATH); }
     boolean eveningOn() { return p.getBoolean("eveOn", true); }
@@ -166,9 +180,13 @@ final class Store {
     private SharedPreferences secret() { return app.getSharedPreferences("notion", Context.MODE_PRIVATE); }
     String notionToken() { return unlocked() ? secret().getString("token", "") : ""; }
     String notionLink() { return unlocked() ? secret().getString("link", "") : ""; }
-    String notionDate() { return unlocked() ? secret().getString("date", "") : ""; }
+    String notionName() { return unlocked() ? secret().getString("name", "") : ""; }
     boolean notionReady() { return !notionToken().isEmpty() && !notionLink().isEmpty(); }
-    void saveNotion(String token, String link, String date) {
-        secret().edit().putString("token", token.trim()).putString("link", link.trim()).putString("date", date.trim()).apply();
+    void saveNotion(String token, String id, String name) {
+        secret().edit().putString("token", token.trim()).putString("link", id).putString("name", name).apply();
     }
+
+    boolean calendarOn() { return p.getBoolean("calOn", false); }
+    Set<String> calendars() { return new HashSet<>(p.getStringSet("calIds", Collections.emptySet())); }
+    void saveCalendars(boolean on, Set<String> ids) { p.edit().putBoolean("calOn", on).putStringSet("calIds", new HashSet<>(ids)).commit(); }
 }

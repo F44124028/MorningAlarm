@@ -43,10 +43,16 @@ final class Net {
     static List<Notion.Item> notion(Store s, LocalDate day) throws Notion.Problem {
         String token = s.notionToken();
         try {
-            return new Notion((m, u, b) -> call(m, u, b, token)).fetch(s.notionLink(), s.notionDate(), day, ZoneId.systemDefault());
+            return new Notion((m, u, b) -> call(m, u, b, token)).fetch(s.notionLink(), "", day, ZoneId.systemDefault());
         } catch (IllegalArgumentException e) { // 金鑰含有換行等不合法字元
             throw new Notion.Problem("Notion 金鑰格式不對，請重新貼上。");
         }
+    }
+
+    /** 列出這組金鑰看得到的資料庫。 */
+    static List<Notion.Item> databases(String token) throws Notion.Problem {
+        try { return new Notion((m, u, b) -> call(m, u, b, token)).databases(); }
+        catch (IllegalArgumentException e) { throw new Notion.Problem("金鑰格式不對，請重新複製一次。"); }
     }
 
     /** 抓最新預報；失敗時改用之前存下來的，都沒有就回傳 null。 */

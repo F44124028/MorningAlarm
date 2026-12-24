@@ -229,8 +229,15 @@ final class Ui {
         w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         w.setDimAmount(0.45f);
         w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        add(v, title(title), 0);
+        if (title != null) add(v, title(title), 0);
         return v;
+    }
+
+    TextView wear(String s) {
+        TextView t = text(s, 15, TINT_TEXT);
+        t.setBackground(box(TINT, 10));
+        t.setPadding(dp(16), dp(12), dp(16), dp(12));
+        return t;
     }
 
     void toast(String s) { Toast.makeText(c, s, Toast.LENGTH_LONG).show(); }

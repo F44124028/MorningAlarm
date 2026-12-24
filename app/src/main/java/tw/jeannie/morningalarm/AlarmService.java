@@ -21,7 +21,6 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
 
 /** 音樂 → 早安和天氣 → 今天的事 → 一直重複的警告，直到任務完成。所有狀態都只在主執行緒改動。 */
 public class AlarmService extends Service {
@@ -49,6 +48,8 @@ public class AlarmService extends Service {
     private PowerManager.WakeLock wake;
     private MediaPlayer player;
     private TextToSpeech tts;
+    private List<String> saying = Collections.emptyList();
+    private boolean offline, sayingStern;
     private boolean ttsDone, ttsOk, weatherDone, tasksDone, running;
     private int savedVolume = -1, run, utterance;
     private long startedAt;
@@ -90,13 +91,9 @@ public class AlarmService extends Service {
             Store.Plan plan = s.plan(today);
             List<Script.Task> saved = plan.active();
             main.post(() -> { if (r == run) tasks = saved; }); // Notion 太慢時至少有昨晚存的清單
-            if (!plan.confirmed && s.notionReady()) {
-                try {
-                    plan.merge(Net.notion(s, today));
-                    s.savePlan(today, plan);
-                } catch (Notion.Problem e) { Log.w("MorningAlarm", e.getMessage()); }
-            }
-            List<Script.Task> list = plan.active();
+            Sync sync = Sync.fetch(this, s, today);
+            if (sync.error != null) Log.w("MorningAlarm", sync.error);
+            List<Script.Task> list = sync.apply(s, today).active();
             main.post(() -> { if (r == run && stage == MUSIC) { tasks = list; tasksDone = true; } });
         }).start();
         new Thread(() -> {
@@ -242,18 +239,17 @@ public class AlarmService extends Service {
     // ---- 語音 ----
 
     private void startTts(int r) {
-        tts = new TextToSpeech(this, status -> main.post(() -> {
+        offline = false;
+        tts = Speaker.open(this, status -> main.post(() -> {
             if (r != run || tts == null) return;
             if (status == TextToSpeech.SUCCESS) {
-                int ok = tts.setLanguage(Locale.TAIWAN);
-                if (ok < TextToSpeech.LANG_AVAILABLE) ok = tts.setLanguage(Locale.CHINA);
-                ttsOk = ok >= TextToSpeech.LANG_AVAILABLE;
+                ttsOk = Speaker.setup(tts, store, false);
                 tts.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
                 tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                     @Override public void onStart(String id) {}
                     @Override public void onDone(String id) { main.post(() -> spoken(id)); }
-                    @Override public void onError(String id) { main.post(() -> spoken(id)); }
+                    @Override public void onError(String id) { main.post(() -> failed(id)); }
                 });
             }
             ttsDone = true;
@@ -261,18 +257,18 @@ public class AlarmService extends Service {
     }
 
     private void say(List<String> lines, boolean stern, Runnable after) {
-        StringBuilder b = new StringBuilder();
-        for (String l : lines) b.append(l).append('\n');
-        spoken = b.toString().trim();
-        final String id = String.valueOf(++utterance);
+        spoken = String.join("\n", lines);
+        saying = lines;
+        sayingStern = stern;
+        final String id = ++utterance + "/end";
         afterSpeech = after;
         boolean queued = ttsOk;
         if (ttsOk) {
-            tts.setPitch(stern ? 0.75f : 1f);
-            tts.setSpeechRate(stern ? 1.05f : 0.95f);
+            Speaker.tone(tts, store, stern);
             for (int i = 0; i < lines.size(); i++) {
                 boolean last = i == lines.size() - 1;
-                int e = tts.speak(lines.get(i), i == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD, null, last ? id : "part");
+                if (i > 0) tts.playSilentUtterance(350, TextToSpeech.QUEUE_ADD, utterance + "/gap"); // 句子之間換口氣
+                int e = tts.speak(lines.get(i), i == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD, null, last ? id : utterance + "/part");
                 if (last && e != TextToSpeech.SUCCESS) queued = false;
             }
         }
@@ -281,11 +277,20 @@ public class AlarmService extends Service {
             return;
         }
         // 語音引擎沒有回報時，避免鬧鐘卡住不出聲
-        main.postDelayed(() -> spoken(id), 10_000 + spoken.length() * 450L);
+        main.postDelayed(() -> spoken(id), 12_000 + lines.size() * 400L + spoken.length() * 45_000L / store.speed());
+    }
+
+    /** 線上語音失敗（通常是沒網路）就改用手機裡的語音重唸一次。 */
+    private void failed(String id) {
+        if (!id.startsWith(utterance + "/") || afterSpeech == null || tts == null) return;
+        if (offline) { spoken(id); return; }
+        offline = true;
+        ttsOk = Speaker.setup(tts, store, true);
+        say(saying, sayingStern, afterSpeech);
     }
 
     private void spoken(String id) {
-        if (!id.equals(String.valueOf(utterance)) || afterSpeech == null) return;
+        if (!id.equals(utterance + "/end") || afterSpeech == null) return;
         Runnable r = afterSpeech;
         afterSpeech = null;
         r.run();

@@ -7,8 +7,8 @@ android {
         applicationId 'tw.jeannie.morningalarm'
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName '1.0'
+        versionCode 3
+        versionName '1.2'
     }
     signingConfigs {
         // 固定的簽章，之後更新才能直接蓋過舊版。儲存庫請設成 Private。
@@ -17,4 +17,9 @@ android {
     buildTypes { release { signingConfig signingConfigs.own; minifyEnabled false } }
     compileOptions { sourceCompatibility JavaVersion.VERSION_11; targetCompatibility JavaVersion.VERSION_11 }
     lint { checkReleaseBuilds false }
+}
+
+// 舊版留在 GitHub 上的檔案，新版不再使用。直接上傳新資料夾不會刪掉它們，所以在這裡略過。
+tasks.withType(JavaCompile).configureEach {
+    exclude '**/PlanActivity.java', '**/TimeActivity.java', '**/SettingsActivity.java'
 }

@@ -34,27 +34,20 @@ public class EventReceiver extends BroadcastReceiver {
         if (!s.unlocked()) return;
         LocalDate day = Schedule.planDate(LocalDateTime.now());
         String when = day.equals(LocalDate.now()) ? "今天" : "明天";
-        Store.Plan plan = s.plan(day);
-        String error = null;
-        if (s.notionReady()) {
-            try {
-                java.util.List<Notion.Item> items = Net.notion(s, day);
-                plan = s.plan(day); // 讀網路期間使用者可能改過清單
-                plan.merge(items);
-                s.savePlan(day, plan);
-            } catch (Notion.Problem e) { error = e.getMessage(); }
-        }
+        Sync sync = Sync.fetch(c, s, day);
+        Store.Plan plan = sync.apply(s, day);
+        String error = sync.error;
         Net.weather(s, day); // 先存一份預報，早上沒網路時備用
 
         StringBuilder b = new StringBuilder();
         int n = 0;
         for (Script.Task t : plan.active()) { b.append("・").append(t.text).append('\n'); n++; }
         if (error != null) b.append(error).append('\n');
-        b.append(n == 0 ? "還沒有列任何事，點這裡寫下來。" : "點這裡確認，還可以再補充。");
+        b.append(n == 0 ? "還沒有列任何事，點這裡寫下來。" : "點這裡可以再補充或修改。");
 
         NotificationManager m = c.getSystemService(NotificationManager.class);
         m.createNotificationChannel(new NotificationChannel("evening", "睡前列清單", NotificationManager.IMPORTANCE_HIGH));
-        PendingIntent open = PendingIntent.getActivity(c, 4, new Intent(c, PlanActivity.class),
+        PendingIntent open = PendingIntent.getActivity(c, 4, new Intent(c, MainActivity.class).putExtra(MainActivity.DAY, day.toString()),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         m.notify(20, new Notification.Builder(c, "evening").setSmallIcon(R.drawable.ic_stat)
                 .setContentTitle(n == 0 ? when + "要做什麼？" : when + "有 " + n + " 件事")

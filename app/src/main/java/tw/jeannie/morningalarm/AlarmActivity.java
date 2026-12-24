@@ -15,6 +15,7 @@ import android.view.WindowManager;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
 import java.util.Random;
@@ -72,7 +73,7 @@ public class AlarmActivity extends Activity implements SensorEventListener {
         ui.add(w, ui.title("今天的天氣"), 0);
         weather = ui.text("", 17, Ui.INK);
         ui.add(w, weather, 6);
-        wear = MainActivity.wear(ui, "");
+        wear = ui.wear("");
         ui.add(w, wear, 10);
         LinearLayout t = ui.card(report, 18);
         ui.add(t, ui.title("今天的事"), 0);
@@ -131,7 +132,7 @@ public class AlarmActivity extends Activity implements SensorEventListener {
         if (s == null || leaving) return;
         leaving = true;
         s.solve();
-        Intent home = new Intent(this, MainActivity.class).putExtra(MainActivity.AWAKE, s.test || LocalTime.now().getHour() >= MainActivity.EVENING_STARTS)
+        Intent home = new Intent(this, MainActivity.class).putExtra(MainActivity.DAY, LocalDate.now().toString())
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         KeyguardManager k = getSystemService(KeyguardManager.class);
         if (!k.isKeyguardLocked()) { startActivity(home); finish(); return; }

@@ -29,7 +29,6 @@ final class Notion {
 
     static final class Item {
         String id, text, time = "";
-        boolean dated = true;
     }
 
     private final Http http;
@@ -40,6 +39,32 @@ final class Notion {
         Matcher m = Pattern.compile("([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9a-fA-F]{32})$")
                 .matcher(path.replaceAll("/+$", ""));
         return m.find() ? m.group(1) : null;
+    }
+
+    List<Item> databases() throws Problem {
+        try {
+            JSONObject body = new JSONObject().put("page_size", 50)
+                    .put("filter", new JSONObject().put("property", "object").put("value", "data_source"));
+            JSONArray a = new JSONObject(http.call("POST", API + "search", body.toString())).getJSONArray("results");
+            List<Item> out = new ArrayList<>();
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                Item d = new Item();
+                d.id = o.getString("id");
+                d.text = plain(o);
+                if (d.text.isEmpty()) d.text = "沒有名稱的資料庫";
+                out.add(d);
+            }
+            return out;
+        } catch (HttpError e) {
+            if (e.code == 401) throw new Problem("這組金鑰不能用。請回到第 4 步，重新複製一次。");
+            if (e.code == 403) throw new Problem("這組金鑰沒有讀取內容的權限。請在 Configuration 頁打開 Read content。");
+            throw new Problem("Notion 暫時沒有回應（" + e.code + "），等一下再試。");
+        } catch (IOException e) {
+            throw new Problem("連不上 Notion，請檢查網路。");
+        } catch (JSONException e) {
+            throw new Problem("看不懂 Notion 回傳的資料。");
+        }
     }
 
     List<Item> fetch(String link, String dateName, LocalDate day, ZoneId zone) throws Problem {
@@ -59,8 +84,8 @@ final class Notion {
             Collections.sort(out, (x, y) -> key(x).compareTo(key(y)));
             return out;
         } catch (HttpError e) {
-            if (e.code == 401) throw new Problem("Notion 金鑰無效，請檢查有沒有貼完整。");
-            if (e.code == 404 || e.code == 400) throw new Problem("找不到這個 Notion 資料庫。請確認貼的是資料庫本身的連結，而且已經在資料庫裡加入你建立的 connection。");
+            if (e.code == 401) throw new Problem("Notion 金鑰失效了，請到「設定 → Notion」重新貼上。");
+            if (e.code == 404 || e.code == 400) throw new Problem("找不到這個 Notion 資料庫，可能是權限被拿掉了。請到「設定 → Notion」重新連接。");
             if (e.code == 403) throw new Problem("這組 Notion 金鑰沒有讀取內容的權限。");
             if (e.code == 429) throw new Problem("Notion 請求太頻繁，等一下再試。");
             throw new Problem("Notion 暫時沒有回應（" + e.code + "）。");
@@ -97,14 +122,13 @@ final class Notion {
                 default:
             }
         }
-        if (!dateName.isEmpty() && date == null) throw new Problem("資料庫裡沒有叫「" + dateName + "」的日期欄位。");
+        if (date == null) throw new Problem("這個資料庫沒有日期欄位，App 不知道哪一天要做。請在 Notion 加一個「日期」類型的欄位。");
 
         String cursor = null;
-        int pages = date == null ? 1 : 5;
-        for (int n = 0; n < pages; n++) {
+        for (int n = 0; n < 5; n++) {
             JSONObject body = new JSONObject().put("page_size", 100);
             if (cursor != null) body.put("start_cursor", cursor);
-            if (date != null) body.put("filter", new JSONObject().put("and", new JSONArray()
+            body.put("filter", new JSONObject().put("and", new JSONArray()
                     .put(cond(date, "on_or_after", day.minusDays(31)))
                     .put(cond(date, "on_or_before", day.plusDays(1)))));
             JSONObject res = new JSONObject(http.call("POST", API + "data_sources/" + source + "/query", body.toString()));
@@ -121,8 +145,7 @@ final class Notion {
                 item.id = row.getString("id");
                 item.text = plain(v.optJSONObject(title));
                 if (item.text.isEmpty()) continue;
-                if (date == null) item.dated = false;
-                else if (!onDay(v.optJSONObject(date), day, zone, item)) continue;
+                if (!onDay(v.optJSONObject(date), day, zone, item)) continue;
                 out.add(item);
             }
             if (!res.optBoolean("has_more") || res.isNull("next_cursor")) break;
